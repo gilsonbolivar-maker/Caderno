@@ -85,7 +85,7 @@
 <body>
 
 <header>
-  <span class="title">✒️ Caderno de Caligrafia</span><span class="ver">v1.2.0</span>
+  <span class="title">✒️ Caderno de Caligrafia</span><span class="ver">v1.3.0</span>
 
   <div class="group" id="tools" role="group" aria-label="Pontas">
     <button class="tool on" data-tool="esfero">Esferográfica</button>
@@ -121,6 +121,11 @@
     <button class="tool" id="smoothall">Melhorar a página toda</button>
   </div>
 
+  <div class="group">
+    <button class="tool" id="imgbtn">🖼 Imagem</button>
+    <input type="file" id="imgfile" accept="image/*" hidden>
+  </div>
+
   <div class="spacer"></div>
 
   <div class="group">
@@ -130,6 +135,7 @@
 
 <div id="pagebar">
   <button class="tool" id="openpages" style="border:1px solid var(--line);background:#fffdf8;border-radius:8px;">☰ Suas páginas</button>
+  <button class="tool" id="newpageplus" aria-label="Nova página" title="Nova página" style="border:1px solid var(--line);background:#fffdf8;border-radius:8px;font-size:17px;line-height:1;padding:5px 11px;">＋</button>
   <span class="pname" id="pname">Página 1</span>
   <label style="font-size:13px;">Papel:
     <select id="paper">
@@ -158,7 +164,7 @@
 
 <script>
 "use strict";
-/* ============ Caderno de Caligrafia v1.2.0 — PWA autônomo (offline) ============ */
+/* ============ Caderno de Caligrafia v1.3.0 — PWA autônomo (offline) ============ */
 var PAGE_W = 1240, PAGE_H = 1654;      /* folha lógica (proporção A4) */
 var SCALE  = 2;                        /* nitidez (retina) */
 var LS_KEY = "caderno-caligrafia-v1";
@@ -195,7 +201,7 @@ var undoStack = [], redoStack = [];
 
 function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,7); }
 function newPage(name){
-  return { id: uid(), name: name, paper:'pautado', strokes:[], updated: Date.now() };
+  return { id: uid(), name: name, paper:'pautado', strokes:[], imgs:[], updated: Date.now() };
 }
 function page(){ return state.pages[state.current]; }
 
@@ -209,6 +215,8 @@ function load(){
     var s = JSON.parse(raw);
     if(!s || !Array.isArray(s.pages) || !s.pages.length) return null;
     if(typeof s.current !== 'number' || !s.pages[s.current]) s.current = 0;
+    /* migração suave: páginas antigas não têm o array de imagens anexadas */
+    s.pages.forEach(function(pg){ if(!Array.isArray(pg.imgs)) pg.imgs = []; });
     return s;
   }catch(e){ return null; }
 }
@@ -271,7 +279,69 @@ function drawStroke(ctx, st){
 }
 function renderInk(){
   ictx.clearRect(0,0,PAGE_W,PAGE_H);
+  drawPageImages(ictx);
   page().strokes.forEach(function(st){ drawStroke(ictx, st); });
+  drawSelection(ictx);
+}
+
+/* ---------------- imagens anexadas ---------------- */
+/* item: {id, src (data URL), x, y, w, h} em coordenadas lógicas da folha */
+var imgCache = {};
+var selImg = null;    /* id da imagem selecionada */
+var imgDrag = null;   /* arraste em andamento: {id, mode:'move'|'resize', sx, sy, ox, oy, ow, oh, pushed} */
+
+function getImgEl(im){
+  var el = imgCache[im.id];
+  if(!el){
+    el = new Image();
+    el.onload = function(){ renderInk(); };
+    el.src = im.src;
+    imgCache[im.id] = el;
+  }
+  return el;
+}
+function drawPageImages(ctx){
+  (page().imgs || []).forEach(function(im){
+    var el = getImgEl(im);
+    if(el.complete && el.naturalWidth) ctx.drawImage(el, im.x, im.y, im.w, im.h);
+  });
+}
+function findImg(id){
+  var a = page().imgs || [];
+  for(var i = 0; i < a.length; i++) if(a[i].id === id) return a[i];
+  return null;
+}
+function imgAt(x, y){ /* a última anexada fica por cima */
+  var a = page().imgs || [];
+  for(var i = a.length - 1; i >= 0; i--){
+    var im = a[i];
+    if(x >= im.x && x <= im.x + im.w && y >= im.y && y <= im.y + im.h) return im;
+  }
+  return null;
+}
+function hitCorner(xy, cx, cy){
+  var dx = xy[0] - cx, dy = xy[1] - cy;
+  return dx*dx + dy*dy <= 28*28;
+}
+function drawHandle(ctx, cx, cy, bg, glyph){
+  ctx.beginPath(); ctx.arc(cx, cy, 20, 0, Math.PI*2);
+  ctx.fillStyle = bg; ctx.fill();
+  ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.stroke();
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 24px sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(glyph, cx, cy + 1);
+}
+function drawSelection(ctx){
+  if(!selImg) return;
+  var im = findImg(selImg); if(!im) return;
+  ctx.save();
+  ctx.strokeStyle = '#2f6fb2'; ctx.lineWidth = 3; ctx.setLineDash([10, 7]);
+  ctx.strokeRect(im.x, im.y, im.w, im.h);
+  ctx.setLineDash([]);
+  drawHandle(ctx, im.x + im.w, im.y, '#c0271d', '✕');          /* remover: canto sup. direito */
+  drawHandle(ctx, im.x + im.w, im.y + im.h, '#2f6fb2', '↘');  /* redimensionar: canto inf. direito */
+  ctx.restore();
 }
 
 /* largura da ponta conforme a ferramenta */
@@ -340,8 +410,19 @@ function toPage(e){
   return [ (e.clientX - r.left) * PAGE_W / r.width,
            (e.clientY - r.top)  * PAGE_H / r.height ];
 }
+/* o histórico guarda traços + imagens juntos, para desfazer/refazer valer para os dois */
+function snapshot(){
+  return JSON.stringify({ s: page().strokes, i: page().imgs || [] });
+}
+function restore(json){
+  var o = JSON.parse(json);
+  if(Array.isArray(o)){ page().strokes = o; }              /* formato antigo: só traços */
+  else { page().strokes = o.s || []; page().imgs = o.i || []; }
+  if(selImg && !findImg(selImg)) selImg = null;
+  renderInk(); save(); syncUndoBtns();
+}
 function pushUndo(){
-  undoStack.push(JSON.stringify(page().strokes));
+  undoStack.push(snapshot());
   if(undoStack.length > 60) undoStack.shift();
   redoStack.length = 0;
   syncUndoBtns();
@@ -351,13 +432,47 @@ function syncUndoBtns(){
   document.getElementById('redo').disabled = !redoStack.length;
 }
 
+function startImgDrag(e, im, mode, xy){
+  e.preventDefault();
+  try{ inkCv.setPointerCapture(e.pointerId); }catch(err){}
+  imgDrag = { id: im.id, mode: mode, sx: xy[0], sy: xy[1],
+              ox: im.x, oy: im.y, ow: im.w, oh: im.h, pushed: false };
+  renderInk(); /* mostra a seleção */
+}
+
 inkCv.addEventListener('pointerdown', function(e){
-  /* só caneta e mouse desenham — o dedo (touch) nunca escreve;
-     isso também resolve a rejeição de palma: a mão pode apoiar na tela */
+  var xy = toPage(e);
+  /* 1) imagens primeiro — vale para caneta, mouse e dedo:
+        o dedo não escreve, mas pode selecionar e mover imagem */
+  var sel = selImg ? findImg(selImg) : null;
+  if(sel && hitCorner(xy, sel.x + sel.w, sel.y)){          /* alça ✕: remover */
+    e.preventDefault();
+    pushUndo();
+    page().imgs = page().imgs.filter(function(im){ return im.id !== sel.id; });
+    delete imgCache[sel.id];
+    selImg = null;
+    page().updated = Date.now();
+    renderInk(); save();
+    toast('Imagem removida');
+    return;
+  }
+  if(sel && hitCorner(xy, sel.x + sel.w, sel.y + sel.h)){  /* alça ↘: redimensionar */
+    startImgDrag(e, sel, 'resize', xy);
+    return;
+  }
+  var hit = imgAt(xy[0], xy[1]);                           /* corpo da imagem: mover */
+  if(hit){
+    selImg = hit.id;
+    startImgDrag(e, hit, 'move', xy);
+    return;
+  }
+  /* 2) tocou fora de qualquer imagem: desmarca */
+  if(selImg){ selImg = null; renderInk(); }
+  /* 3) escrita: só caneta e mouse — o dedo (touch) nunca escreve;
+        isso também resolve a rejeição de palma: a mão pode apoiar na tela */
   if(e.pointerType === 'touch') return;
   e.preventDefault();
   inkCv.setPointerCapture(e.pointerId);
-  var xy = toPage(e);
   if(tool === 'borracha'){ drawing = true; pushUndo(); eraseAt(xy[0], xy[1]); return; }
   drawing = true;
   pushUndo();
@@ -368,6 +483,32 @@ inkCv.addEventListener('pointerdown', function(e){
   drawStroke(ictx, cur);
 });
 inkCv.addEventListener('pointermove', function(e){
+  if(imgDrag){ /* arrastando imagem (qualquer ponteiro, inclusive o dedo) */
+    e.preventDefault();
+    var im = findImg(imgDrag.id);
+    if(im){
+      var xy = toPage(e);
+      if(imgDrag.mode === 'move'){
+        var nx = Math.min(Math.max(imgDrag.ox + xy[0] - imgDrag.sx, 0), PAGE_W - im.w);
+        var ny = Math.min(Math.max(imgDrag.oy + xy[1] - imgDrag.sy, 0), PAGE_H - im.h);
+        if(nx !== im.x || ny !== im.y){
+          if(!imgDrag.pushed){ pushUndo(); imgDrag.pushed = true; }
+          im.x = nx; im.y = ny;
+          renderInk();
+        }
+      } else { /* resize mantendo a proporção */
+        var nw = Math.min(Math.max(imgDrag.ow + (xy[0] - imgDrag.sx), 40), PAGE_W - im.x);
+        var nh = nw * imgDrag.oh / imgDrag.ow;
+        if(im.y + nh > PAGE_H){ nh = PAGE_H - im.y; nw = nh * imgDrag.ow / imgDrag.oh; }
+        if(nw !== im.w){
+          if(!imgDrag.pushed){ pushUndo(); imgDrag.pushed = true; }
+          im.w = nw; im.h = nh;
+          renderInk();
+        }
+      }
+    }
+    return;
+  }
   if(e.pointerType === 'touch') return;
   if(!drawing) return;
   e.preventDefault();
@@ -397,8 +538,15 @@ function endStroke(){
   page().updated = Date.now();
   save();
 }
-inkCv.addEventListener('pointerup', endStroke);
-inkCv.addEventListener('pointercancel', endStroke);
+function endPointer(){
+  if(imgDrag){
+    if(imgDrag.pushed){ page().updated = Date.now(); save(); }
+    imgDrag = null;
+  }
+  endStroke();
+}
+inkCv.addEventListener('pointerup', endPointer);
+inkCv.addEventListener('pointercancel', endPointer);
 inkCv.addEventListener('contextmenu', function(e){ e.preventDefault(); });
 
 function eraseAt(x, y){
@@ -440,6 +588,60 @@ document.getElementById('freecolor').addEventListener('input', function(){
   swWrap.querySelectorAll('.sw').forEach(function(x){ x.classList.remove('on'); });
 });
 
+/* ---------------- anexar imagem ---------------- */
+document.getElementById('imgbtn').addEventListener('click', function(){
+  document.getElementById('imgfile').click();
+});
+document.getElementById('imgfile').addEventListener('change', function(){
+  if(this.files && this.files[0]) processImageFile(this.files[0]);
+  this.value = '';
+});
+function visibleCenterPage(){ /* centro da parte visível da folha, em coords. lógicas */
+  var r = inkCv.getBoundingClientRect();
+  var sr = stage.getBoundingClientRect();
+  var x0 = Math.max(r.left, sr.left), x1 = Math.min(r.right, sr.right);
+  var y0 = Math.max(r.top, sr.top),  y1 = Math.min(r.bottom, sr.bottom);
+  if(x1 <= x0 || y1 <= y0) return [PAGE_W/2, PAGE_H/2];
+  return [ ((x0 + x1)/2 - r.left) * PAGE_W / r.width,
+           ((y0 + y1)/2 - r.top)  * PAGE_H / r.height ];
+}
+function processImageFile(file){
+  var url = URL.createObjectURL(file);
+  var probe = new Image();
+  probe.onload = function(){
+    /* reduz para no máximo 1000 px no maior lado e guarda como JPEG 0,85:
+       cabe no armazenamento local sem estourar a cota */
+    var MAX = 1000;
+    var sc = Math.min(1, MAX / Math.max(probe.naturalWidth, probe.naturalHeight));
+    var cw = Math.max(1, Math.round(probe.naturalWidth * sc));
+    var ch = Math.max(1, Math.round(probe.naturalHeight * sc));
+    var cv = document.createElement('canvas');
+    cv.width = cw; cv.height = ch;
+    cv.getContext('2d').drawImage(probe, 0, 0, cw, ch);
+    URL.revokeObjectURL(url);
+    insertImage(cv.toDataURL('image/jpeg', 0.85), cw, ch);
+  };
+  probe.onerror = function(){
+    URL.revokeObjectURL(url);
+    toast('Não consegui ler essa imagem.');
+  };
+  probe.src = url;
+}
+function insertImage(src, natW, natH){
+  var w = 420, h = 420 * natH / natW;
+  var c = visibleCenterPage();
+  var x = Math.min(Math.max(c[0] - w/2, 0), PAGE_W - w);
+  var y = Math.min(Math.max(c[1] - h/2, 0), Math.max(PAGE_H - h, 0));
+  pushUndo();
+  var item = { id: uid(), src: src, x: x, y: y, w: w, h: h };
+  if(!Array.isArray(page().imgs)) page().imgs = [];
+  page().imgs.push(item);
+  selImg = item.id;
+  page().updated = Date.now();
+  renderInk(); save();
+  toast('Imagem adicionada — arraste para mover, alças para ajustar 🖼');
+}
+
 document.getElementById('smooth').addEventListener('change', function(){ smoothOn = this.checked; });
 document.getElementById('smoothall').addEventListener('click', function(){
   pushUndo();
@@ -449,15 +651,13 @@ document.getElementById('smoothall').addEventListener('click', function(){
 });
 document.getElementById('undo').addEventListener('click', function(){
   if(!undoStack.length) return;
-  redoStack.push(JSON.stringify(page().strokes));
-  page().strokes = JSON.parse(undoStack.pop());
-  renderInk(); save(); syncUndoBtns();
+  redoStack.push(snapshot());
+  restore(undoStack.pop());
 });
 document.getElementById('redo').addEventListener('click', function(){
   if(!redoStack.length) return;
-  undoStack.push(JSON.stringify(page().strokes));
-  page().strokes = JSON.parse(redoStack.pop());
-  renderInk(); save(); syncUndoBtns();
+  undoStack.push(snapshot());
+  restore(redoStack.pop());
 });
 
 /* ---------------- páginas ---------------- */
@@ -498,6 +698,7 @@ function renderPageList(){
 }
 function selectPage(idx){
   state.current = idx;
+  selImg = null; imgDrag = null;
   undoStack = []; redoStack = []; syncUndoBtns();
   syncPageBar(); renderPaper(); renderInk(); save();
 }
@@ -505,11 +706,13 @@ function syncPageBar(){
   document.getElementById('pname').textContent = page().name;
   document.getElementById('paper').value = page().paper;
 }
-document.getElementById('newpage').addEventListener('click', function(){
+function createNewPage(){
   state.pages.push(newPage('Página ' + (state.pages.length + 1)));
   save(); selectPage(state.pages.length - 1); renderPageList();
   toast('Nova página criada');
-});
+}
+document.getElementById('newpage').addEventListener('click', createNewPage);
+document.getElementById('newpageplus').addEventListener('click', createNewPage);
 document.getElementById('paper').addEventListener('change', function(){
   page().paper = this.value; page().updated = Date.now();
   renderPaper(); save();
@@ -532,9 +735,22 @@ function inkBounds(strokes){
   });
   return any ? { x0:x0, y0:y0, x1:x1, y1:y1 } : null;
 }
+/* caixa do conteúdo da página: traços + imagens anexadas (o recorte do
+   compartilhamento abraça os dois) */
+function contentBounds(pg){
+  var b = inkBounds(pg.strokes);
+  (pg.imgs || []).forEach(function(im){
+    if(!b){ b = { x0:im.x, y0:im.y, x1:im.x + im.w, y1:im.y + im.h }; return; }
+    if(im.x < b.x0) b.x0 = im.x;
+    if(im.y < b.y0) b.y0 = im.y;
+    if(im.x + im.w > b.x1) b.x1 = im.x + im.w;
+    if(im.y + im.h > b.y1) b.y1 = im.y + im.h;
+  });
+  return b;
+}
 var EXPORT_PAD = 40; /* respiro em volta da área escrita (unidades lógicas) */
 document.getElementById('share').addEventListener('click', function(){
-  var b = inkBounds(page().strokes);
+  var b = contentBounds(page());
   if(!b){ toast('Nada escrito nesta página ainda.'); return; }
   /* aplica o respiro e prende o recorte aos limites da folha */
   var cx0 = Math.max(0, Math.floor(b.x0 - EXPORT_PAD));
@@ -549,6 +765,7 @@ document.getElementById('share').addEventListener('click', function(){
   octx.save();
   octx.translate(-cx0, -cy0);
   drawPaper(octx, page().paper);
+  drawPageImages(octx);
   page().strokes.forEach(function(st){ drawStroke(octx, st); });
   octx.restore();
   out.toBlob(function(blob){
