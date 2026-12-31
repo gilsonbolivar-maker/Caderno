@@ -85,7 +85,7 @@
 <body>
 
 <header>
-  <span class="title">✒️ Caderno de Caligrafia</span><span class="ver">v1.3.0</span>
+  <span class="title">✒️ Caderno de Caligrafia</span><span class="ver">v1.4.0</span>
 
   <div class="group" id="tools" role="group" aria-label="Pontas">
     <button class="tool on" data-tool="esfero">Esferográfica</button>
@@ -164,7 +164,7 @@
 
 <script>
 "use strict";
-/* ============ Caderno de Caligrafia v1.3.0 — PWA autônomo (offline) ============ */
+/* ============ Caderno de Caligrafia v1.4.0 — PWA autônomo (offline) ============ */
 var PAGE_W = 1240, PAGE_H = 1654;      /* folha lógica (proporção A4) */
 var SCALE  = 2;                        /* nitidez (retina) */
 var LS_KEY = "caderno-caligrafia-v1";
@@ -282,6 +282,7 @@ function renderInk(){
   drawPageImages(ictx);
   page().strokes.forEach(function(st){ drawStroke(ictx, st); });
   drawSelection(ictx);
+  drawEraseCursor(ictx);
 }
 
 /* ---------------- imagens anexadas ---------------- */
@@ -404,6 +405,7 @@ function smoothPoints(pts){
 
 /* ---------------- desenho (pointer events) ---------------- */
 var drawing = false, cur = null, lastPt = null;
+var lastErase = null, eraseCursor = null;   /* estado do arraste da borracha */
 
 function toPage(e){
   var r = inkCv.getBoundingClientRect();
@@ -473,7 +475,7 @@ inkCv.addEventListener('pointerdown', function(e){
   if(e.pointerType === 'touch') return;
   e.preventDefault();
   inkCv.setPointerCapture(e.pointerId);
-  if(tool === 'borracha'){ drawing = true; pushUndo(); eraseAt(xy[0], xy[1]); return; }
+  if(tool === 'borracha'){ drawing = true; pushUndo(); lastErase = { x:xy[0], y:xy[1] }; eraseAlong(xy[0], xy[1], xy[0], xy[1]); return; }
   drawing = true;
   pushUndo();
   var w = pointWidth(tool, sizeMul, e.pressure, 0, 0);
@@ -515,7 +517,11 @@ inkCv.addEventListener('pointermove', function(e){
   var evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
   for(var j = 0; j < evs.length; j++){
     var ev = evs[j], xy = toPage(ev);
-    if(tool === 'borracha'){ eraseAt(xy[0], xy[1]); continue; }
+    if(tool === 'borracha'){
+      eraseAlong(lastErase.x, lastErase.y, xy[0], xy[1]);
+      lastErase = { x:xy[0], y:xy[1] };
+      continue;
+    }
     if(!cur) continue;
     var dx = xy[0] - lastPt.x, dy = xy[1] - lastPt.y;
     if(dx*dx + dy*dy < 1.2) continue;
@@ -543,21 +549,73 @@ function endPointer(){
     if(imgDrag.pushed){ page().updated = Date.now(); save(); }
     imgDrag = null;
   }
+  var tinhaCursor = !!eraseCursor;
+  eraseCursor = null; lastErase = null;
   endStroke();
+  if(tinhaCursor) renderInk();   /* some com o círculo da borracha */
 }
 inkCv.addEventListener('pointerup', endPointer);
 inkCv.addEventListener('pointercancel', endPointer);
 inkCv.addEventListener('contextmenu', function(e){ e.preventDefault(); });
 
-function eraseAt(x, y){
-  var R = 26 * sizeMul;
-  var before = page().strokes.length;
-  page().strokes = page().strokes.filter(function(st){
-    return !st.pts.some(function(p){
-      var dx = p[0]-x, dy = p[1]-y; return dx*dx + dy*dy < R*R;
+/* ---------------- borracha: apaga pedaços do traço (estilo Notas) ---------------- */
+/* raio da borracha: base 10 × o multiplicador do seletor de tamanhos
+   (Fina = 10, Média = 20, Grossa = 34 unidades lógicas) */
+function eraserRadius(){ return 10 * sizeMul; }
+
+/* Apaga os pontos dos traços dentro do círculo (cx, cy, r) — somando metade
+   da largura de cada ponto ao raio — e CORTA os traços: cada trecho que
+   sobra vira um traço separado (trecho de um ponto só continua válido,
+   como ponto). Apaga só tinta; imagens anexadas não são tocadas.
+   Devolve true se algo foi apagado. */
+function eraseCircle(cx, cy, r){
+  var changed = false;
+  var out = [];
+  page().strokes.forEach(function(st){
+    var seg = null;
+    function flush(){
+      if(seg && seg.length) out.push({ t:st.t, c:st.c, s:st.s, pts:seg });
+      seg = null;
+    }
+    (st.pts || []).forEach(function(p){
+      var dx = p[0]-cx, dy = p[1]-cy, rr = r + p[2]/2;
+      if(dx*dx + dy*dy <= rr*rr){ changed = true; flush(); }
+      else { if(!seg) seg = []; seg.push(p); }
     });
+    flush();
   });
-  if(page().strokes.length !== before) renderInk();
+  if(changed) page().strokes = out;
+  return changed;
+}
+
+/* Apaga ao longo do segmento (ax,ay) → (bx,by), amostrando pontos
+   intermediários para o arraste rápido não deixar falhas, e posiciona
+   o cursor visual da borracha na ponta atual. */
+function eraseAlong(ax, ay, bx, by){
+  var r = eraserRadius();
+  var dx = bx-ax, dy = by-ay;
+  var dist = Math.sqrt(dx*dx + dy*dy);
+  var steps = Math.max(1, Math.ceil(dist / (r/2)));
+  for(var i = 0; i <= steps; i++){
+    var t = i/steps;
+    eraseCircle(ax + dx*t, ay + dy*t, r);
+  }
+  eraseCursor = { x:bx, y:by, r:r };
+  renderInk();
+}
+
+/* Círculo discreto que segue a ponta da borracha enquanto apaga.
+   Desenhado só na tela: a exportação não usa renderInk, então não vaza. */
+function drawEraseCursor(ctx){
+  if(!eraseCursor) return;
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(eraseCursor.x, eraseCursor.y, eraseCursor.r, 0, Math.PI*2);
+  ctx.strokeStyle = 'rgba(90,80,60,.6)';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([7, 6]);
+  ctx.stroke();
+  ctx.restore();
 }
 
 /* ---------------- barra de ferramentas ---------------- */
