@@ -85,7 +85,7 @@
 <body>
 
 <header>
-  <span class="title">✒️ Caderno de Caligrafia</span><span class="ver">v1.1.0</span>
+  <span class="title">✒️ Caderno de Caligrafia</span><span class="ver">v1.2.0</span>
 
   <div class="group" id="tools" role="group" aria-label="Pontas">
     <button class="tool on" data-tool="esfero">Esferográfica</button>
@@ -158,7 +158,7 @@
 
 <script>
 "use strict";
-/* ============ Caderno de Caligrafia v1.1.0 — PWA autônomo (offline) ============ */
+/* ============ Caderno de Caligrafia v1.2.0 — PWA autônomo (offline) ============ */
 var PAGE_W = 1240, PAGE_H = 1654;      /* folha lógica (proporção A4) */
 var SCALE  = 2;                        /* nitidez (retina) */
 var LS_KEY = "caderno-caligrafia-v1";
@@ -515,13 +515,42 @@ document.getElementById('paper').addEventListener('change', function(){
   renderPaper(); save();
 });
 
-/* ---------------- compartilhar (PNG com as linhas) ---------------- */
+/* ---------------- compartilhar (PNG só da área escrita, com as linhas) ---------------- */
+/* caixa envolvente de todos os traços, já com a largura de cada ponto
+   (para a tinta não ser cortada); null se a página não tem nenhum traço */
+function inkBounds(strokes){
+  var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, any = false;
+  (strokes || []).forEach(function(st){
+    (st.pts || []).forEach(function(p){
+      var r = Math.max(p[2] / 2, 1); /* metade da largura do ponto */
+      if(p[0] - r < x0) x0 = p[0] - r;
+      if(p[1] - r < y0) y0 = p[1] - r;
+      if(p[0] + r > x1) x1 = p[0] + r;
+      if(p[1] + r > y1) y1 = p[1] + r;
+      any = true;
+    });
+  });
+  return any ? { x0:x0, y0:y0, x1:x1, y1:y1 } : null;
+}
+var EXPORT_PAD = 40; /* respiro em volta da área escrita (unidades lógicas) */
 document.getElementById('share').addEventListener('click', function(){
+  var b = inkBounds(page().strokes);
+  if(!b){ toast('Nada escrito nesta página ainda.'); return; }
+  /* aplica o respiro e prende o recorte aos limites da folha */
+  var cx0 = Math.max(0, Math.floor(b.x0 - EXPORT_PAD));
+  var cy0 = Math.max(0, Math.floor(b.y0 - EXPORT_PAD));
+  var cx1 = Math.min(PAGE_W, Math.ceil(b.x1 + EXPORT_PAD));
+  var cy1 = Math.min(PAGE_H, Math.ceil(b.y1 + EXPORT_PAD));
   var out = document.createElement('canvas');
-  out.width = PAGE_W; out.height = PAGE_H;
+  out.width = cx1 - cx0; out.height = cy1 - cy0;
   var octx = out.getContext('2d');
+  /* desenha a folha inteira deslocada: só a região do recorte aparece,
+     com as linhas e a margem exatamente como estão na página */
+  octx.save();
+  octx.translate(-cx0, -cy0);
   drawPaper(octx, page().paper);
   page().strokes.forEach(function(st){ drawStroke(octx, st); });
+  octx.restore();
   out.toBlob(function(blob){
     if(!blob){ toast('Não consegui gerar a imagem.'); return; }
     var fname = page().name.replace(/[^\w\- ]+/g,'').trim().replace(/\s+/g,'-') + '.png';
@@ -535,7 +564,7 @@ document.getElementById('share').addEventListener('click', function(){
       a.href = URL.createObjectURL(blob); a.download = fname || 'pagina.png';
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(function(){ URL.revokeObjectURL(a.href); }, 4000);
-      toast('Imagem da página baixada (com as linhas) ⬇️');
+      toast('Imagem da área escrita baixada (com as linhas) ⬇️');
     }
   }, 'image/png');
 });
