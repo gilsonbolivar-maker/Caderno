@@ -34,6 +34,8 @@
   header .ver{font-size:11px;color:#8a8271;white-space:nowrap;}
   .group{display:flex;align-items:center;gap:4px;background:#fffdf8;border:1px solid var(--line);
          border-radius:10px;padding:3px;}
+  #tools{overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch;scrollbar-width:thin;}
+  #tools button.tool{flex:0 0 auto;}
   button.tool{border:1px solid transparent;background:transparent;border-radius:8px;
               font-size:13px;padding:6px 9px;cursor:pointer;color:var(--ink);white-space:nowrap;}
   button.tool:hover{background:#f1ead6;}
@@ -85,9 +87,10 @@
 <body>
 
 <header>
-  <span class="title">✒️ Caderno de Caligrafia</span><span class="ver">v1.5.0</span>
+  <span class="title">✒️ Caderno de Caligrafia</span><span class="ver">v1.5.1</span>
 
   <div class="group" id="tools" role="group" aria-label="Pontas">
+    <button class="tool" data-tool="borracha">🧽 Borracha</button>
     <button class="tool on" data-tool="esfero">Esferográfica</button>
     <button class="tool" data-tool="tinteiro-fino">Tinteiro Fino</button>
     <button class="tool" data-tool="tinteiro">Tinteiro</button>
@@ -97,7 +100,6 @@
     <button class="tool" data-tool="pincel">Pincel</button>
     <button class="tool" data-tool="marcador">Marcador</button>
     <button class="tool" data-tool="lapis">Lápis</button>
-    <button class="tool" data-tool="borracha">Borracha</button>
   </div>
 
   <div class="group sizes" id="sizes" aria-label="Espessura">
@@ -165,7 +167,7 @@
 
 <script>
 "use strict";
-/* ============ Caderno de Caligrafia v1.5.0 — PWA autônomo (offline) ============ */
+/* ============ Caderno de Caligrafia v1.5.1 — PWA autônomo (offline) ============ */
 var PAGE_W = 1240, PAGE_H = 1654;      /* folha lógica (proporção A4) */
 var SCALE  = 2;                        /* nitidez (retina) */
 var LS_KEY = "caderno-caligrafia-v1";
