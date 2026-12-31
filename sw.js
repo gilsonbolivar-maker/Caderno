@@ -1,5 +1,5 @@
 /* Caderno de Caligrafia — service worker (app shell offline) */
-var CACHE = 'caderno-caligrafia-v1.5.1';
+var CACHE = 'caderno-caligrafia-v1.5.2';
 var ASSETS = [
   './',
   './index.html',
@@ -28,6 +28,26 @@ self.addEventListener('activate', function(e){
 
 self.addEventListener('fetch', function(e){
   if(e.request.method !== 'GET') return;
+  var url = new URL(e.request.url);
+  var isDoc = e.request.mode === 'navigate' ||
+              url.pathname.endsWith('/index.html') ||
+              url.pathname.endsWith('/');
+  if(isDoc){
+    /* Documento: NETWORK-FIRST — tenta a rede primeiro; cache só se offline. */
+    e.respondWith(
+      fetch(e.request).then(function(res){
+        var copy = res.clone();
+        caches.open(CACHE).then(function(c){ c.put(e.request, copy); });
+        return res;
+      }).catch(function(){
+        return caches.match(e.request, { ignoreSearch: true }).then(function(hit){
+          return hit || caches.match('./index.html');
+        });
+      })
+    );
+    return;
+  }
+  /* Demais arquivos (ícones, manifest): cache-first. */
   e.respondWith(
     caches.match(e.request, { ignoreSearch: true }).then(function(hit){
       if(hit) return hit;
@@ -35,8 +55,6 @@ self.addEventListener('fetch', function(e){
         var copy = res.clone();
         caches.open(CACHE).then(function(c){ c.put(e.request, copy); });
         return res;
-      }).catch(function(){
-        if(e.request.mode === 'navigate') return caches.match('./index.html');
       });
     })
   );

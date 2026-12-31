@@ -4,4 +4,4 @@ PWA para escrever à mão com caneta stylus no iPad: folha pautada com margem, p
 
 Instale abrindo o endereço do GitHub Pages no iPad e tocando em Compartilhar → "Adicionar à Tela de Início".
 
-Versão: 1.5.1
+Versão: 1.5.2
