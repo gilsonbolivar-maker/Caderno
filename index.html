@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>Caderno de Caligrafia</title>
+<meta name="description" content="Caderno digital para escrever à mão com caneta no iPad: pontas estilo Notas, melhoria de caligrafia e compartilhamento da página com as linhas.">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#f7f2e3">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Caderno">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="icon" type="image/png" sizes="512x512" href="icons/icon-512.png">
+<style>
+  :root{
+    --paper:#fffdf4;
+    --bar:#f7f2e3;
+    --ink:#2b2620;
+    --accent:#b3392e;
+    --sel:#2f6fb2;
+    --line:#d8d2c0;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#e9e4d4;}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:var(--ink);
+       display:flex;flex-direction:column;height:100dvh;
+       padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);}
+  header{background:var(--bar);border-bottom:1px solid var(--line);
+         display:flex;align-items:center;gap:8px;padding:6px 10px;flex-wrap:wrap;z-index:5;}
+  header .title{font-weight:700;font-size:15px;margin-right:2px;white-space:nowrap;}
+  header .ver{font-size:11px;color:#8a8271;white-space:nowrap;}
+  .group{display:flex;align-items:center;gap:4px;background:#fffdf8;border:1px solid var(--line);
+         border-radius:10px;padding:3px;}
+  button.tool{border:1px solid transparent;background:transparent;border-radius:8px;
+              font-size:13px;padding:6px 9px;cursor:pointer;color:var(--ink);white-space:nowrap;}
+  button.tool:hover{background:#f1ead6;}
+  button.tool.on{background:var(--sel);color:#fff;}
+  button.tool:disabled{opacity:.35;cursor:default;}
+  .sizes button{width:30px;height:30px;display:flex;align-items:center;justify-content:center;}
+  .dot{border-radius:50%;background:currentColor;display:block;}
+  .swatches{display:flex;gap:4px;align-items:center;padding:0 2px;}
+  .sw{width:24px;height:24px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px #c9c2ac;cursor:pointer;padding:0;}
+  .sw.on{box-shadow:0 0 0 2px var(--sel);}
+  input[type=color]{width:30px;height:30px;border:none;background:transparent;padding:0;cursor:pointer;}
+  .toggle{display:flex;align-items:center;gap:5px;font-size:13px;padding:4px 6px;cursor:pointer;user-select:none;}
+  .toggle input{width:18px;height:18px;accent-color:var(--sel);}
+  #pagebar{background:var(--bar);border-bottom:1px solid var(--line);
+           display:flex;align-items:center;gap:8px;padding:5px 10px;z-index:5;flex-wrap:wrap;}
+  #pagebar .pname{font-weight:600;font-size:14px;}
+  #pagebar select{font-size:13px;padding:4px;border-radius:7px;border:1px solid var(--line);background:#fffdf8;}
+  #stage{flex:1;overflow:auto;display:flex;align-items:flex-start;justify-content:center;padding:10px;
+         touch-action:none;-webkit-overflow-scrolling:touch;}
+  #sheetwrap{position:relative;box-shadow:0 4px 24px rgba(60,50,20,.25);background:var(--paper);
+             flex:0 0 auto;}
+  canvas.layer{position:absolute;left:0;top:0;display:block;}
+  #ink{touch-action:none;}
+  /* gaveta de páginas */
+  #drawer{position:fixed;top:0;left:0;bottom:0;width:290px;max-width:85vw;background:#fffdf8;
+          box-shadow:2px 0 16px rgba(0,0,0,.2);z-index:20;transform:translateX(-105%);
+          transition:transform .22s ease;display:flex;flex-direction:column;}
+  #drawer.open{transform:translateX(0);}
+  #drawer h2{font-size:16px;margin:0;padding:14px 14px 8px;}
+  #drawer .newbtn{margin:0 14px 10px;}
+  #pagelist{flex:1;overflow-y:auto;padding:0 8px 12px;}
+  .pitem{display:flex;align-items:center;gap:6px;padding:9px 8px;border-radius:9px;cursor:pointer;}
+  .pitem:hover{background:#f3eeda;}
+  .pitem.cur{background:#e3ecf7;}
+  .pitem .nm{flex:1;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .pitem .dt{font-size:11px;color:#8a8271;}
+  .pitem button{border:none;background:transparent;font-size:15px;cursor:pointer;padding:4px 6px;border-radius:6px;}
+  .pitem button:hover{background:#eee5cb;}
+  #scrim{position:fixed;inset:0;background:rgba(30,25,10,.35);z-index:15;display:none;}
+  #scrim.on{display:block;}
+  #toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(20px);
+         background:#2b2620;color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;
+         opacity:0;pointer-events:none;transition:all .25s ease;z-index:40;max-width:88vw;text-align:center;}
+  #toast.on{opacity:1;transform:translateX(-50%) translateY(0);}
+  .spacer{flex:1;}
+  @media (max-width:760px){ header .title{display:none;} button.tool{font-size:12px;padding:6px 7px;} }
+</style>
+</head>
+<body>
+
+<header>
+  <span class="title">✒️ Caderno de Caligrafia</span><span class="ver">v1.0.0</span>
+
+  <div class="group" id="tools" role="group" aria-label="Pontas">
+    <button class="tool on" data-tool="esfero">Esferográfica</button>
+    <button class="tool" data-tool="tinteiro">Tinteiro</button>
+    <button class="tool" data-tool="pincel">Pincel</button>
+    <button class="tool" data-tool="marcador">Marcador</button>
+    <button class="tool" data-tool="lapis">Lápis</button>
+    <button class="tool" data-tool="borracha">Borracha</button>
+  </div>
+
+  <div class="group sizes" id="sizes" aria-label="Espessura">
+    <button class="tool" data-size="1" aria-label="Fina"><span class="dot" style="width:3px;height:3px"></span></button>
+    <button class="tool on" data-size="2" aria-label="Média"><span class="dot" style="width:6px;height:6px"></span></button>
+    <button class="tool" data-size="3.4" aria-label="Grossa"><span class="dot" style="width:10px;height:10px"></span></button>
+  </div>
+
+  <div class="group">
+    <div class="swatches" id="swatches"></div>
+    <input type="color" id="freecolor" value="#1c4fd6" title="Cor livre">
+  </div>
+
+  <div class="group">
+    <button class="tool" id="undo" disabled>↩ Desfazer</button>
+    <button class="tool" id="redo" disabled>↪ Refazer</button>
+  </div>
+
+  <div class="group">
+    <label class="toggle"><input type="checkbox" id="smooth" checked> Melhorar caligrafia</label>
+    <button class="tool" id="smoothall">Melhorar a página toda</button>
+  </div>
+
+  <div class="spacer"></div>
+
+  <div class="group">
+    <button class="tool" id="share">Compartilhar</button>
+  </div>
+</header>
+
+<div id="pagebar">
+  <button class="tool" id="openpages" style="border:1px solid var(--line);background:#fffdf8;border-radius:8px;">☰ Suas páginas</button>
+  <span class="pname" id="pname">Página 1</span>
+  <label style="font-size:13px;">Papel:
+    <select id="paper">
+      <option value="pautado">Pautado</option>
+      <option value="quadriculado">Quadriculado</option>
+      <option value="liso">Liso</option>
+    </select>
+  </label>
+</div>
+
+<div id="stage">
+  <div id="sheetwrap">
+    <canvas id="paperCv" class="layer"></canvas>
+    <canvas id="ink" class="layer"></canvas>
+  </div>
+</div>
+
+<div id="scrim"></div>
+<aside id="drawer" aria-label="Suas páginas">
+  <h2>Suas páginas</h2>
+  <button class="tool newbtn" id="newpage" style="border:1px solid var(--line);background:#f7f2e3;border-radius:8px;">＋ Nova página</button>
+  <div id="pagelist"></div>
+</aside>
+
+<div id="toast"></div>
+
+<script>
+"use strict";
+/* ============ Caderno de Caligrafia v1.0.0 — PWA autônomo (offline) ============ */
+var PAGE_W = 1240, PAGE_H = 1654;      /* folha lógica (proporção A4) */
+var SCALE  = 2;                        /* nitidez (retina) */
+var LS_KEY = "caderno-caligrafia-v1";
+
+var paperCv = document.getElementById('paperCv');
+var inkCv   = document.getElementById('ink');
+var pctx = paperCv.getContext('2d');
+var ictx = inkCv.getContext('2d');
+var wrap = document.getElementById('sheetwrap');
+var stage = document.getElementById('stage');
+
+[paperCv, inkCv].forEach(function(cv){
+  cv.width = PAGE_W * SCALE; cv.height = PAGE_H * SCALE;
+});
+pctx.scale(SCALE, SCALE); ictx.scale(SCALE, SCALE);
+
+function fitSheet(){
+  var availW = Math.min(stage.clientWidth - 20, 900);
+  var w = Math.max(300, availW);
+  var h = w * PAGE_H / PAGE_W;
+  wrap.style.width = w + 'px'; wrap.style.height = h + 'px';
+  [paperCv, inkCv].forEach(function(cv){ cv.style.width = w + 'px'; cv.style.height = h + 'px'; });
+}
+window.addEventListener('resize', fitSheet);
+
+/* ---------------- estado ---------------- */
+var state = load() || null;
+if(!state){
+  state = { pages:[ newPage("Página 1") ], current: 0 };
+}
+var tool = 'esfero', sizeMul = 2, color = '#22252a';
+var smoothOn = true;
+var undoStack = [], redoStack = [];
+
+function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,7); }
+function newPage(name){
+  return { id: uid(), name: name, paper:'pautado', strokes:[], updated: Date.now() };
+}
+function page(){ return state.pages[state.current]; }
+
+function save(){
+  try{ localStorage.setItem(LS_KEY, JSON.stringify(state)); }catch(e){ /* cheio: ignora */ }
+}
+function load(){
+  try{
+    var raw = localStorage.getItem(LS_KEY);
+    if(!raw) return null;
+    var s = JSON.parse(raw);
+    if(!s || !Array.isArray(s.pages) || !s.pages.length) return null;
+    if(typeof s.current !== 'number' || !s.pages[s.current]) s.current = 0;
+    return s;
+  }catch(e){ return null; }
+}
+
+/* ---------------- papel ---------------- */
+var LINE_GAP = 56, MARGIN_X = 110;
+function drawPaper(ctx, type){
+  ctx.save();
+  ctx.fillStyle = '#fffdf4';
+  ctx.fillRect(0,0,PAGE_W,PAGE_H);
+  ctx.lineWidth = 1.4;
+  if(type === 'pautado'){
+    ctx.strokeStyle = '#b9c8e2';
+    ctx.beginPath();
+    for(var y = LINE_GAP*2; y < PAGE_H - 30; y += LINE_GAP){ ctx.moveTo(0,y); ctx.lineTo(PAGE_W,y); }
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(200,70,60,.55)';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(MARGIN_X,0); ctx.lineTo(MARGIN_X,PAGE_H); ctx.stroke();
+  } else if(type === 'quadriculado'){
+    ctx.strokeStyle = '#ccd6e6';
+    ctx.beginPath();
+    for(var x = 0; x <= PAGE_W; x += 40){ ctx.moveTo(x,0); ctx.lineTo(x,PAGE_H); }
+    for(var yy = 0; yy <= PAGE_H; yy += 40){ ctx.moveTo(0,yy); ctx.lineTo(PAGE_W,yy); }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+function renderPaper(){ drawPaper(pctx, page().paper); }
+
+/* ---------------- traços ---------------- */
+/* ponto: [x, y, largura]; traço: {t:tool, c:color, s:sizeMul, pts:[[x,y,w]...]} */
+function strokeStyle(st){
+  switch(st.t){
+    case 'marcador': return { alpha:0.35, comp:'source-over' };
+    case 'lapis':    return { alpha:0.55, comp:'source-over' };
+    default:         return { alpha:1,    comp:'source-over' };
+  }
+}
+function drawStroke(ctx, st){
+  var pts = st.pts; if(!pts || pts.length < 1) return;
+  var sty = strokeStyle(st);
+  ctx.save();
+  ctx.globalAlpha = sty.alpha;
+  ctx.globalCompositeOperation = sty.comp;
+  ctx.strokeStyle = st.c; ctx.fillStyle = st.c;
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  if(pts.length === 1){
+    ctx.beginPath(); ctx.arc(pts[0][0], pts[0][1], Math.max(pts[0][2]/2, .6), 0, Math.PI*2); ctx.fill();
+  } else {
+    for(var i = 1; i < pts.length; i++){
+      ctx.lineWidth = Math.max((pts[i-1][2] + pts[i][2]) / 2, .6);
+      ctx.beginPath();
+      ctx.moveTo(pts[i-1][0], pts[i-1][1]);
+      ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+function renderInk(){
+  ictx.clearRect(0,0,PAGE_W,PAGE_H);
+  page().strokes.forEach(function(st){ drawStroke(ictx, st); });
+}
+
+/* largura da ponta conforme a ferramenta */
+var NIB = Math.PI/4; /* ângulo da pena do tinteiro */
+function pointWidth(toolName, size, pressure, dx, dy){
+  var base = 2.1 * size;
+  switch(toolName){
+    case 'esfero':   return base;
+    case 'tinteiro': {
+      var ang = Math.atan2(dy, dx);
+      var f = Math.abs(Math.sin(ang - NIB));       /* fino numa direção, grosso noutra */
+      return Math.max(base * (0.25 + 1.6*f), .7);
+    }
+    case 'pincel':   return Math.max(base * (0.35 + 1.9*(pressure || .5)), .7);
+    case 'marcador': return base * 4.2;
+    case 'lapis':    return base * .85;
+    default:         return base;
+  }
+}
+
+/* suavização (Chaikin + média) — o "melhorar caligrafia" */
+function smoothPoints(pts){
+  if(pts.length < 3) return pts;
+  var pass = pts.map(function(p){ return [p[0],p[1],p[2]]; });
+  for(var k = 0; k < 2; k++){
+    var out = [pass[0]];
+    for(var i = 0; i < pass.length - 1; i++){
+      var a = pass[i], b = pass[i+1];
+      out.push([a[0]*.75 + b[0]*.25, a[1]*.75 + b[1]*.25, a[2]*.75 + b[2]*.25]);
+      out.push([a[0]*.25 + b[0]*.75, a[1]*.25 + b[1]*.75, a[2]*.25 + b[2]*.75]);
+    }
+    out.push(pass[pass.length-1]);
+    pass = out;
+  }
+  return pass;
+}
+
+/* ---------------- desenho (pointer events) ---------------- */
+var drawing = false, cur = null, lastPt = null, penSeen = false, penTimer = 0;
+
+function toPage(e){
+  var r = inkCv.getBoundingClientRect();
+  return [ (e.clientX - r.left) * PAGE_W / r.width,
+           (e.clientY - r.top)  * PAGE_H / r.height ];
+}
+function pushUndo(){
+  undoStack.push(JSON.stringify(page().strokes));
+  if(undoStack.length > 60) undoStack.shift();
+  redoStack.length = 0;
+  syncUndoBtns();
+}
+function syncUndoBtns(){
+  document.getElementById('undo').disabled = !undoStack.length;
+  document.getElementById('redo').disabled = !redoStack.length;
+}
+
+inkCv.addEventListener('pointerdown', function(e){
+  if(e.pointerType === 'pen'){ penSeen = true; penTimer = Date.now(); }
+  /* rejeição de palma: com a caneta por perto, o toque da mão não desenha */
+  if(e.pointerType === 'touch' && penSeen && (Date.now() - penTimer) < 4000) return;
+  e.preventDefault();
+  inkCv.setPointerCapture(e.pointerId);
+  var xy = toPage(e);
+  if(tool === 'borracha'){ drawing = true; pushUndo(); eraseAt(xy[0], xy[1]); return; }
+  drawing = true;
+  pushUndo();
+  var w = pointWidth(tool, sizeMul, e.pressure, 0, 0);
+  cur = { t:tool, c:color, s:sizeMul, pts:[[xy[0], xy[1], w]] };
+  lastPt = { x:xy[0], y:xy[1] };
+  page().strokes.push(cur);
+  drawStroke(ictx, cur);
+});
+inkCv.addEventListener('pointermove', function(e){
+  if(e.pointerType === 'pen') penTimer = Date.now();
+  if(!drawing) return;
+  e.preventDefault();
+  var evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+  for(var j = 0; j < evs.length; j++){
+    var ev = evs[j], xy = toPage(ev);
+    if(tool === 'borracha'){ eraseAt(xy[0], xy[1]); continue; }
+    if(!cur) continue;
+    var dx = xy[0] - lastPt.x, dy = xy[1] - lastPt.y;
+    if(dx*dx + dy*dy < 1.2) continue;
+    var w = pointWidth(tool, sizeMul, ev.pressure, dx, dy);
+    var prev = cur.pts[cur.pts.length-1];
+    cur.pts.push([xy[0], xy[1], w]);
+    var seg = { t:cur.t, c:cur.c, s:cur.s, pts:[prev, [xy[0], xy[1], w]] };
+    drawStroke(ictx, seg);
+    lastPt = { x:xy[0], y:xy[1] };
+  }
+});
+function endStroke(){
+  if(!drawing) return;
+  drawing = false;
+  if(cur && smoothOn && cur.pts.length > 2){
+    cur.pts = smoothPoints(cur.pts);
+    renderInk();
+  }
+  cur = null;
+  page().updated = Date.now();
+  save();
+}
+inkCv.addEventListener('pointerup', endStroke);
+inkCv.addEventListener('pointercancel', endStroke);
+inkCv.addEventListener('contextmenu', function(e){ e.preventDefault(); });
+
+function eraseAt(x, y){
+  var R = 26 * sizeMul;
+  var before = page().strokes.length;
+  page().strokes = page().strokes.filter(function(st){
+    return !st.pts.some(function(p){
+      var dx = p[0]-x, dy = p[1]-y; return dx*dx + dy*dy < R*R;
+    });
+  });
+  if(page().strokes.length !== before) renderInk();
+}
+
+/* ---------------- barra de ferramentas ---------------- */
+document.getElementById('tools').addEventListener('click', function(e){
+  var b = e.target.closest('button[data-tool]'); if(!b) return;
+  tool = b.dataset.tool;
+  this.querySelectorAll('button').forEach(function(x){ x.classList.toggle('on', x === b); });
+});
+document.getElementById('sizes').addEventListener('click', function(e){
+  var b = e.target.closest('button[data-size]'); if(!b) return;
+  sizeMul = parseFloat(b.dataset.size);
+  this.querySelectorAll('button').forEach(function(x){ x.classList.toggle('on', x === b); });
+});
+var PALETTE = ['#22252a','#1c4fd6','#c0271d','#1e8a3c','#7b3fb3','#e07b00','#8a5a2b','#e5639c'];
+var swWrap = document.getElementById('swatches');
+PALETTE.forEach(function(c, i){
+  var b = document.createElement('button');
+  b.className = 'sw' + (i === 0 ? ' on' : '');
+  b.style.background = c; b.title = c; b.dataset.color = c;
+  b.addEventListener('click', function(){
+    color = c;
+    swWrap.querySelectorAll('.sw').forEach(function(x){ x.classList.toggle('on', x === b); });
+  });
+  swWrap.appendChild(b);
+});
+document.getElementById('freecolor').addEventListener('input', function(){
+  color = this.value;
+  swWrap.querySelectorAll('.sw').forEach(function(x){ x.classList.remove('on'); });
+});
+
+document.getElementById('smooth').addEventListener('change', function(){ smoothOn = this.checked; });
+document.getElementById('smoothall').addEventListener('click', function(){
+  pushUndo();
+  page().strokes.forEach(function(st){ st.pts = smoothPoints(st.pts); });
+  renderInk(); save();
+  toast('Página suavizada ✨');
+});
+document.getElementById('undo').addEventListener('click', function(){
+  if(!undoStack.length) return;
+  redoStack.push(JSON.stringify(page().strokes));
+  page().strokes = JSON.parse(undoStack.pop());
+  renderInk(); save(); syncUndoBtns();
+});
+document.getElementById('redo').addEventListener('click', function(){
+  if(!redoStack.length) return;
+  undoStack.push(JSON.stringify(page().strokes));
+  page().strokes = JSON.parse(redoStack.pop());
+  renderInk(); save(); syncUndoBtns();
+});
+
+/* ---------------- páginas ---------------- */
+var drawer = document.getElementById('drawer'), scrim = document.getElementById('scrim');
+function openDrawer(){ renderPageList(); drawer.classList.add('open'); scrim.classList.add('on'); }
+function closeDrawer(){ drawer.classList.remove('open'); scrim.classList.remove('on'); }
+document.getElementById('openpages').addEventListener('click', openDrawer);
+scrim.addEventListener('click', closeDrawer);
+
+function renderPageList(){
+  var list = document.getElementById('pagelist');
+  list.innerHTML = '';
+  state.pages.forEach(function(pg, idx){
+    var d = document.createElement('div');
+    d.className = 'pitem' + (idx === state.current ? ' cur' : '');
+    var dt = new Date(pg.updated || Date.now());
+    d.innerHTML = '<span class="nm"></span><span class="dt">' +
+      dt.toLocaleDateString('pt-BR') + '</span>' +
+      '<button title="Renomear">✏️</button><button title="Excluir">🗑️</button>';
+    d.querySelector('.nm').textContent = pg.name;
+    d.addEventListener('click', function(){ selectPage(idx); closeDrawer(); });
+    var btns = d.querySelectorAll('button');
+    btns[0].addEventListener('click', function(ev){
+      ev.stopPropagation();
+      var nome = prompt('Nome da página:', pg.name);
+      if(nome && nome.trim()){ pg.name = nome.trim(); pg.updated = Date.now(); save(); renderPageList(); syncPageBar(); }
+    });
+    btns[1].addEventListener('click', function(ev){
+      ev.stopPropagation();
+      if(state.pages.length === 1){ toast('O caderno precisa de ao menos uma página.'); return; }
+      if(!confirm('Excluir "' + pg.name + '"?')) return;
+      state.pages.splice(idx, 1);
+      if(state.current >= state.pages.length) state.current = state.pages.length - 1;
+      save(); selectPage(state.current); renderPageList();
+    });
+    list.appendChild(d);
+  });
+}
+function selectPage(idx){
+  state.current = idx;
+  undoStack = []; redoStack = []; syncUndoBtns();
+  syncPageBar(); renderPaper(); renderInk(); save();
+}
+function syncPageBar(){
+  document.getElementById('pname').textContent = page().name;
+  document.getElementById('paper').value = page().paper;
+}
+document.getElementById('newpage').addEventListener('click', function(){
+  state.pages.push(newPage('Página ' + (state.pages.length + 1)));
+  save(); selectPage(state.pages.length - 1); renderPageList();
+  toast('Nova página criada');
+});
+document.getElementById('paper').addEventListener('change', function(){
+  page().paper = this.value; page().updated = Date.now();
+  renderPaper(); save();
+});
+
+/* ---------------- compartilhar (PNG com as linhas) ---------------- */
+document.getElementById('share').addEventListener('click', function(){
+  var out = document.createElement('canvas');
+  out.width = PAGE_W; out.height = PAGE_H;
+  var octx = out.getContext('2d');
+  drawPaper(octx, page().paper);
+  page().strokes.forEach(function(st){ drawStroke(octx, st); });
+  out.toBlob(function(blob){
+    if(!blob){ toast('Não consegui gerar a imagem.'); return; }
+    var fname = page().name.replace(/[^\w\- ]+/g,'').trim().replace(/\s+/g,'-') + '.png';
+    var file = new File([blob], fname || 'pagina.png', { type:'image/png' });
+    if(navigator.canShare && navigator.canShare({ files:[file] })){
+      navigator.share({ files:[file], title: page().name }).catch(function(){});
+    } else if(navigator.share){
+      navigator.share({ title: page().name, text: 'Página do meu Caderno de Caligrafia' }).catch(function(){});
+    } else {
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = fname || 'pagina.png';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function(){ URL.revokeObjectURL(a.href); }, 4000);
+      toast('Imagem da página baixada (com as linhas) ⬇️');
+    }
+  }, 'image/png');
+});
+
+/* ---------------- utilidades ---------------- */
+var toastTimer = 0;
+function toast(msg){
+  var t = document.getElementById('toast');
+  t.textContent = msg; t.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function(){ t.classList.remove('on'); }, 2600);
+}
+
+/* ---------------- início ---------------- */
+fitSheet();
+syncPageBar();
+renderPaper();
+renderInk();
+syncUndoBtns();
+if('serviceWorker' in navigator){
+  window.addEventListener('load', function(){
+    navigator.serviceWorker.register('sw.js').catch(function(){});
+  });
+}
+</script>
+</body>
+</html>
