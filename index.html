@@ -85,7 +85,7 @@
 <body>
 
 <header>
-  <span class="title">✒️ Caderno de Caligrafia</span><span class="ver">v1.4.0</span>
+  <span class="title">✒️ Caderno de Caligrafia</span><span class="ver">v1.5.0</span>
 
   <div class="group" id="tools" role="group" aria-label="Pontas">
     <button class="tool on" data-tool="esfero">Esferográfica</button>
@@ -118,6 +118,7 @@
 
   <div class="group">
     <label class="toggle"><input type="checkbox" id="smooth" checked> Melhorar caligrafia</label>
+    <label class="toggle"><input type="checkbox" id="simplepen"> Caneta simples</label>
     <button class="tool" id="smoothall">Melhorar a página toda</button>
   </div>
 
@@ -164,7 +165,7 @@
 
 <script>
 "use strict";
-/* ============ Caderno de Caligrafia v1.4.0 — PWA autônomo (offline) ============ */
+/* ============ Caderno de Caligrafia v1.5.0 — PWA autônomo (offline) ============ */
 var PAGE_W = 1240, PAGE_H = 1654;      /* folha lógica (proporção A4) */
 var SCALE  = 2;                        /* nitidez (retina) */
 var LS_KEY = "caderno-caligrafia-v1";
@@ -197,6 +198,7 @@ if(!state){
 }
 var tool = 'esfero', sizeMul = 2, color = '#22252a';
 var smoothOn = true;
+var simplePen = !!(state && state.simplePen);  /* chave "Caneta simples": stylus capacitivo chega como 'touch' */
 var undoStack = [], redoStack = [];
 
 function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,7); }
@@ -206,6 +208,7 @@ function newPage(name){
 function page(){ return state.pages[state.current]; }
 
 function save(){
+  state.simplePen = simplePen;   /* a preferência da chave vai junto do estado */
   try{ localStorage.setItem(LS_KEY, JSON.stringify(state)); }catch(e){ /* cheio: ignora */ }
 }
 function load(){
@@ -217,6 +220,8 @@ function load(){
     if(typeof s.current !== 'number' || !s.pages[s.current]) s.current = 0;
     /* migração suave: páginas antigas não têm o array de imagens anexadas */
     s.pages.forEach(function(pg){ if(!Array.isArray(pg.imgs)) pg.imgs = []; });
+    /* estados antigos não têm a preferência da "Caneta simples": nasce desligada */
+    if(typeof s.simplePen !== 'boolean') s.simplePen = false;
     return s;
   }catch(e){ return null; }
 }
@@ -407,6 +412,20 @@ function smoothPoints(pts){
 var drawing = false, cur = null, lastPt = null;
 var lastErase = null, eraseCursor = null;   /* estado do arraste da borracha */
 
+/* -------- caneta simples + rejeição de palma --------
+   Caneta stylus comum/capacitiva (que não é Apple Pencil) chega ao iPad
+   como pointerType 'touch' — igual ao dedo. Com a chave "Caneta simples"
+   DESLIGADA, 'touch' nunca escreve (só 'pen' e 'mouse'). Com a chave
+   LIGADA, 'touch' escreve e apaga; mas se uma caneta de verdade ('pen')
+   foi vista nos últimos 4 s, o 'touch' é a palma apoiada e é ignorado. */
+var lastPenTime = 0;   /* última vez que uma caneta de verdade ('pen') foi vista */
+function notePenSeen(e){ if(e && e.pointerType === 'pen') lastPenTime = Date.now(); }
+function touchBlocked(e){
+  if(!e || e.pointerType !== 'touch') return false;
+  if(!simplePen) return true;
+  return (Date.now() - lastPenTime) < 4000;
+}
+
 function toPage(e){
   var r = inkCv.getBoundingClientRect();
   return [ (e.clientX - r.left) * PAGE_W / r.width,
@@ -443,6 +462,7 @@ function startImgDrag(e, im, mode, xy){
 }
 
 inkCv.addEventListener('pointerdown', function(e){
+  notePenSeen(e);
   var xy = toPage(e);
   /* 1) imagens primeiro — vale para caneta, mouse e dedo:
         o dedo não escreve, mas pode selecionar e mover imagem */
@@ -470,9 +490,10 @@ inkCv.addEventListener('pointerdown', function(e){
   }
   /* 2) tocou fora de qualquer imagem: desmarca */
   if(selImg){ selImg = null; renderInk(); }
-  /* 3) escrita: só caneta e mouse — o dedo (touch) nunca escreve;
-        isso também resolve a rejeição de palma: a mão pode apoiar na tela */
-  if(e.pointerType === 'touch') return;
+  /* 3) escrita: 'pen' e 'mouse' sempre; 'touch' só com a chave
+        "Caneta simples" ligada e sem caneta de verdade por perto
+        (senão é a palma apoiada) — ver touchBlocked() */
+  if(touchBlocked(e)) return;
   e.preventDefault();
   inkCv.setPointerCapture(e.pointerId);
   if(tool === 'borracha'){ drawing = true; pushUndo(); lastErase = { x:xy[0], y:xy[1] }; eraseAlong(xy[0], xy[1], xy[0], xy[1]); return; }
@@ -485,6 +506,7 @@ inkCv.addEventListener('pointerdown', function(e){
   drawStroke(ictx, cur);
 });
 inkCv.addEventListener('pointermove', function(e){
+  notePenSeen(e);
   if(imgDrag){ /* arrastando imagem (qualquer ponteiro, inclusive o dedo) */
     e.preventDefault();
     var im = findImg(imgDrag.id);
@@ -511,7 +533,7 @@ inkCv.addEventListener('pointermove', function(e){
     }
     return;
   }
-  if(e.pointerType === 'touch') return;
+  if(touchBlocked(e)) return;
   if(!drawing) return;
   e.preventDefault();
   var evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
@@ -701,6 +723,12 @@ function insertImage(src, natW, natH){
 }
 
 document.getElementById('smooth').addEventListener('change', function(){ smoothOn = this.checked; });
+document.getElementById('simplepen').addEventListener('change', function(){
+  simplePen = this.checked;
+  save();   /* a preferência fica salva: continua como ele deixou ao reabrir */
+  toast(simplePen ? 'Caneta simples ligada: a caneta comum (e o dedo) voltam a escrever.'
+                  : 'Caneta simples desligada: só a caneta do iPad escreve.');
+});
 document.getElementById('smoothall').addEventListener('click', function(){
   pushUndo();
   page().strokes.forEach(function(st){ st.pts = smoothPoints(st.pts); });
@@ -854,6 +882,7 @@ function toast(msg){
 }
 
 /* ---------------- início ---------------- */
+document.getElementById('simplepen').checked = simplePen;
 fitSheet();
 syncPageBar();
 renderPaper();
