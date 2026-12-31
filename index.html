@@ -85,11 +85,15 @@
 <body>
 
 <header>
-  <span class="title">✒️ Caderno de Caligrafia</span><span class="ver">v1.0.0</span>
+  <span class="title">✒️ Caderno de Caligrafia</span><span class="ver">v1.1.0</span>
 
   <div class="group" id="tools" role="group" aria-label="Pontas">
     <button class="tool on" data-tool="esfero">Esferográfica</button>
+    <button class="tool" data-tool="tinteiro-fino">Tinteiro Fino</button>
     <button class="tool" data-tool="tinteiro">Tinteiro</button>
+    <button class="tool" data-tool="tinteiro-largo">Tinteiro Largo</button>
+    <button class="tool" data-tool="tinteiro-italico">Tinteiro Itálico</button>
+    <button class="tool" data-tool="tinteiro-flex">Tinteiro Flexível</button>
     <button class="tool" data-tool="pincel">Pincel</button>
     <button class="tool" data-tool="marcador">Marcador</button>
     <button class="tool" data-tool="lapis">Lápis</button>
@@ -154,7 +158,7 @@
 
 <script>
 "use strict";
-/* ============ Caderno de Caligrafia v1.0.0 — PWA autônomo (offline) ============ */
+/* ============ Caderno de Caligrafia v1.1.0 — PWA autônomo (offline) ============ */
 var PAGE_W = 1240, PAGE_H = 1654;      /* folha lógica (proporção A4) */
 var SCALE  = 2;                        /* nitidez (retina) */
 var LS_KEY = "caderno-caligrafia-v1";
@@ -271,15 +275,38 @@ function renderInk(){
 }
 
 /* largura da ponta conforme a ferramenta */
-var NIB = Math.PI/4; /* ângulo da pena do tinteiro */
+var NIB = Math.PI/4;        /* ângulo da pena do tinteiro */
+var NIB_ITALIC = -Math.PI/10; /* pena itálica: corte quase horizontal (stub) */
+function dirFactor(dx, dy, nib){
+  var ang = Math.atan2(dy, dx);
+  return Math.abs(Math.sin(ang - nib));   /* 0 = traço fino, 1 = traço grosso */
+}
 function pointWidth(toolName, size, pressure, dx, dy){
   var base = 2.1 * size;
   switch(toolName){
     case 'esfero':   return base;
+    case 'tinteiro-fino': {
+      var ff = dirFactor(dx, dy, NIB);
+      return Math.max(base * 0.5 * (0.55 + 0.8*ff), .6);
+    }
     case 'tinteiro': {
-      var ang = Math.atan2(dy, dx);
-      var f = Math.abs(Math.sin(ang - NIB));       /* fino numa direção, grosso noutra */
+      var f = dirFactor(dx, dy, NIB);
       return Math.max(base * (0.25 + 1.6*f), .7);
+    }
+    case 'tinteiro-largo': {
+      var fl = dirFactor(dx, dy, NIB);
+      return Math.max(base * 2.1 * (0.25 + 1.6*fl), .8);
+    }
+    case 'tinteiro-italico': {
+      /* stub: grosso na vertical, fio na horizontal — variação extrema */
+      var fi = dirFactor(dx, dy, NIB_ITALIC);
+      return Math.max(base * 1.9 * (0.06 + 1.75*fi), .55);
+    }
+    case 'tinteiro-flex': {
+      /* pressão manda: pouca = fio fino, muita = traço largo */
+      var p = (typeof pressure === 'number' && pressure > 0) ? pressure : .5;
+      var fd = dirFactor(dx, dy, NIB);
+      return Math.max(base * (0.12 + 2.7*Math.pow(p, 1.15)) * (0.85 + 0.3*fd), .55);
     }
     case 'pincel':   return Math.max(base * (0.35 + 1.9*(pressure || .5)), .7);
     case 'marcador': return base * 4.2;
@@ -306,7 +333,7 @@ function smoothPoints(pts){
 }
 
 /* ---------------- desenho (pointer events) ---------------- */
-var drawing = false, cur = null, lastPt = null, penSeen = false, penTimer = 0;
+var drawing = false, cur = null, lastPt = null;
 
 function toPage(e){
   var r = inkCv.getBoundingClientRect();
@@ -325,9 +352,9 @@ function syncUndoBtns(){
 }
 
 inkCv.addEventListener('pointerdown', function(e){
-  if(e.pointerType === 'pen'){ penSeen = true; penTimer = Date.now(); }
-  /* rejeição de palma: com a caneta por perto, o toque da mão não desenha */
-  if(e.pointerType === 'touch' && penSeen && (Date.now() - penTimer) < 4000) return;
+  /* só caneta e mouse desenham — o dedo (touch) nunca escreve;
+     isso também resolve a rejeição de palma: a mão pode apoiar na tela */
+  if(e.pointerType === 'touch') return;
   e.preventDefault();
   inkCv.setPointerCapture(e.pointerId);
   var xy = toPage(e);
@@ -341,7 +368,7 @@ inkCv.addEventListener('pointerdown', function(e){
   drawStroke(ictx, cur);
 });
 inkCv.addEventListener('pointermove', function(e){
-  if(e.pointerType === 'pen') penTimer = Date.now();
+  if(e.pointerType === 'touch') return;
   if(!drawing) return;
   e.preventDefault();
   var evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
