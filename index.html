@@ -87,7 +87,7 @@
 <body>
 
 <header>
-  <span class="title">✒️ Caderno de Caligrafia</span><span class="ver">v1.5.2</span>
+  <span class="title">✒️ Caderno de Caligrafia</span><span class="ver">v1.6.0</span>
 
   <div class="group" id="tools" role="group" aria-label="Pontas">
     <button class="tool" data-tool="borracha">🧽 Borracha</button>
@@ -167,7 +167,7 @@
 
 <script>
 "use strict";
-/* ============ Caderno de Caligrafia v1.5.2 — PWA autônomo (offline) ============ */
+/* ============ Caderno de Caligrafia v1.6.0 — PWA autônomo (offline) ============ */
 var PAGE_W = 1240, PAGE_H = 1654;      /* folha lógica (proporção A4) */
 var SCALE  = 2;                        /* nitidez (retina) */
 var LS_KEY = "caderno-caligrafia-v1";
@@ -263,24 +263,67 @@ function strokeStyle(st){
     default:         return { alpha:1,    comp:'source-over' };
   }
 }
+/* Média móvel das larguras dos pontos (janela de 5: o ponto e ±2 vizinhos).
+   A largura é calculada ponto a ponto a partir da direção instantânea do
+   movimento — que é ruidosa, principalmente com caneta capacitiva — e sem
+   esta média a espessura oscila de ponto em ponto e a letra "treme".
+   Devolve um array de larguras suavizadas, sem alterar os pontos salvos. */
+function smoothWidths(pts){
+  var n = pts.length, out = new Array(n), i, j, s, c;
+  if(n < 3){ for(i = 0; i < n; i++) out[i] = pts[i][2]; return out; }
+  for(i = 0; i < n; i++){
+    s = 0; c = 0;
+    for(j = i - 2; j <= i + 2; j++){
+      if(j < 0 || j >= n) continue;
+      s += pts[j][2]; c++;
+    }
+    out[i] = s / c;
+  }
+  return out;
+}
 function drawStroke(ctx, st){
   var pts = st.pts; if(!pts || pts.length < 1) return;
   var sty = strokeStyle(st);
+  var ws = smoothWidths(pts);
   ctx.save();
   ctx.globalAlpha = sty.alpha;
   ctx.globalCompositeOperation = sty.comp;
   ctx.strokeStyle = st.c; ctx.fillStyle = st.c;
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   if(pts.length === 1){
-    ctx.beginPath(); ctx.arc(pts[0][0], pts[0][1], Math.max(pts[0][2]/2, .6), 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(pts[0][0], pts[0][1], Math.max(ws[0]/2, .6), 0, Math.PI*2); ctx.fill();
+  } else if(pts.length === 2){
+    ctx.lineWidth = Math.max((ws[0] + ws[1]) / 2, .6);
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    ctx.lineTo(pts[1][0], pts[1][1]);
+    ctx.stroke();
   } else {
-    for(var i = 1; i < pts.length; i++){
-      ctx.lineWidth = Math.max((pts[i-1][2] + pts[i][2]) / 2, .6);
+    /* Curvas quadráticas pelos pontos médios: a curva passa pelos pontos
+       médios entre pontos consecutivos e usa cada ponto real como ponto de
+       controle — o traço fica curvo e contínuo em vez de uma polilinha
+       angular feita de segmentos retos. */
+    var mx = (pts[0][0] + pts[1][0]) / 2, my = (pts[0][1] + pts[1][1]) / 2;
+    ctx.lineWidth = Math.max(ws[0], .6);
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    ctx.lineTo(mx, my);
+    ctx.stroke();
+    for(var i = 1; i < pts.length - 1; i++){
+      var nx = (pts[i][0] + pts[i+1][0]) / 2, ny = (pts[i][1] + pts[i+1][1]) / 2;
+      ctx.lineWidth = Math.max(ws[i], .6);
       ctx.beginPath();
-      ctx.moveTo(pts[i-1][0], pts[i-1][1]);
-      ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.moveTo(mx, my);
+      ctx.quadraticCurveTo(pts[i][0], pts[i][1], nx, ny);
       ctx.stroke();
+      mx = nx; my = ny;
     }
+    var last = pts[pts.length - 1];
+    ctx.lineWidth = Math.max(ws[pts.length - 1], .6);
+    ctx.beginPath();
+    ctx.moveTo(mx, my);
+    ctx.lineTo(last[0], last[1]);
+    ctx.stroke();
   }
   ctx.restore();
 }
@@ -412,6 +455,33 @@ function smoothPoints(pts){
 
 /* ---------------- desenho (pointer events) ---------------- */
 var drawing = false, cur = null, lastPt = null;
+var lastMid = null;   /* último ponto médio já desenhado do traço ao vivo */
+
+/* Desenho ao vivo: continua a curva quadrática a partir do último ponto
+   médio (mesma técnica do drawStroke), com a largura já passada pela média
+   móvel — assim o traço nasce suave, sem esperar soltar a caneta. */
+function drawLiveSegment(){
+  var pts = cur.pts, n = pts.length;
+  if(n < 2) return;
+  var ws = smoothWidths(pts);
+  var sty = strokeStyle(cur);
+  ictx.save();
+  ictx.globalAlpha = sty.alpha;
+  ictx.globalCompositeOperation = sty.comp;
+  ictx.strokeStyle = cur.c; ictx.fillStyle = cur.c;
+  ictx.lineCap = 'round'; ictx.lineJoin = 'round';
+  var a = pts[n-2], b = pts[n-1];
+  var mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+  ictx.lineWidth = Math.max(ws[n-2], .6);
+  ictx.beginPath();
+  if(lastMid) ictx.moveTo(lastMid[0], lastMid[1]);
+  else ictx.moveTo(a[0], a[1]);
+  if(lastMid) ictx.quadraticCurveTo(a[0], a[1], mx, my);
+  else ictx.lineTo(mx, my);
+  ictx.stroke();
+  ictx.restore();
+  lastMid = [mx, my];
+}
 var lastErase = null, eraseCursor = null;   /* estado do arraste da borracha */
 
 /* -------- caneta simples + rejeição de palma --------
@@ -504,6 +574,7 @@ inkCv.addEventListener('pointerdown', function(e){
   var w = pointWidth(tool, sizeMul, e.pressure, 0, 0);
   cur = { t:tool, c:color, s:sizeMul, pts:[[xy[0], xy[1], w]] };
   lastPt = { x:xy[0], y:xy[1] };
+  lastMid = null;
   page().strokes.push(cur);
   drawStroke(ictx, cur);
 });
@@ -548,21 +619,27 @@ inkCv.addEventListener('pointermove', function(e){
     }
     if(!cur) continue;
     var dx = xy[0] - lastPt.x, dy = xy[1] - lastPt.y;
-    if(dx*dx + dy*dy < 1.2) continue;
+    /* filtro de pontos redundantes: ignora ponto novo a menos de ~1,2
+       unidade lógica do último ponto ACEITO (o ruído da caneta capacitiva
+       gera micro-pontos que só deixam o traço serrilhado) */
+    if(dx*dx + dy*dy < 1.44) continue;
     var w = pointWidth(tool, sizeMul, ev.pressure, dx, dy);
-    var prev = cur.pts[cur.pts.length-1];
     cur.pts.push([xy[0], xy[1], w]);
-    var seg = { t:cur.t, c:cur.c, s:cur.s, pts:[prev, [xy[0], xy[1], w]] };
-    drawStroke(ictx, seg);
+    drawLiveSegment();
     lastPt = { x:xy[0], y:xy[1] };
   }
 });
 function endStroke(){
   if(!drawing) return;
   drawing = false;
-  if(cur && smoothOn && cur.pts.length > 2){
-    cur.pts = smoothPoints(cur.pts);
+  if(cur){
+    /* "Melhorar caligrafia": o Chaikin roda sobre os pontos já filtrados
+       na captura (sem os micro-pontos de ruído) */
+    if(smoothOn && cur.pts.length > 2) cur.pts = smoothPoints(cur.pts);
+    /* redesenha o traço pronto com a renderização suave completa
+       (curvas + média de larguras com a janela inteira) */
     renderInk();
+    lastMid = null;
   }
   cur = null;
   page().updated = Date.now();
