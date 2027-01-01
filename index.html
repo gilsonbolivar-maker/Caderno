@@ -87,7 +87,7 @@
 <body>
 
 <header>
-  <span class="title">✒️ Caderno de Caligrafia</span><span class="ver">v1.6.0</span>
+  <span class="title">✒️ Caderno de Caligrafia</span><span class="ver">v1.7.0</span>
 
   <div class="group" id="tools" role="group" aria-label="Pontas">
     <button class="tool" data-tool="borracha">🧽 Borracha</button>
@@ -167,7 +167,7 @@
 
 <script>
 "use strict";
-/* ============ Caderno de Caligrafia v1.6.0 — PWA autônomo (offline) ============ */
+/* ============ Caderno de Caligrafia v1.7.0 — PWA autônomo (offline) ============ */
 var PAGE_W = 1240, PAGE_H = 1654;      /* folha lógica (proporção A4) */
 var SCALE  = 2;                        /* nitidez (retina) */
 var LS_KEY = "caderno-caligrafia-v1";
@@ -281,6 +281,49 @@ function smoothWidths(pts){
   }
   return out;
 }
+/* Contorno (silhueta) do traço: a partir dos pontos da linha central e das
+   larguras já suavizadas, constrói o polígono que contorna a tinta —
+   lado esquerdo e lado direito da linha central, com as extremidades
+   fechadas por semicírculos (leque de pontos). Preencher esse polígono
+   produz uma mancha de tinta contínua e lisa, sem os "caroços" que os
+   segmentos com lineWidth + tampa redonda criavam nas junções.
+   Devolve o array de vértices [x,y] do polígono (sem repetir o 1º no fim). */
+var CAP_STEPS = 6;   /* segmentos de cada semicírculo das extremidades */
+function strokeOutline(pts, ws){
+  var n = pts.length, i, k;
+  var left = [], right = [], tans = [], hws = [];
+  var tx = 1, ty = 0;
+  for(i = 0; i < n; i++){
+    var p = pts[i];
+    var q = pts[Math.min(i + 1, n - 1)], r = pts[Math.max(i - 1, 0)];
+    var dx = q[0] - r[0], dy = q[1] - r[1];
+    var len = Math.sqrt(dx*dx + dy*dy);
+    if(len > 1e-6){ tx = dx / len; ty = dy / len; }   /* ponto repetido: mantém a tangente anterior */
+    tans.push([tx, ty]);
+    var hw = Math.max(ws[i], .6) / 2;
+    hws.push(hw);
+    left.push ([p[0] - ty*hw, p[1] + tx*hw]);   /* normal esquerda: (-ty, tx) */
+    right.push([p[0] + ty*hw, p[1] - tx*hw]);   /* normal direita:  ( ty,-tx) */
+  }
+  var poly = [];
+  for(i = 0; i < n; i++) poly.push(left[i]);
+  /* semicírculo da ponta final: da esquerda, pela frente, até a direita */
+  var ce = pts[n-1], te = tans[n-1], he = hws[n-1];
+  for(k = 1; k < CAP_STEPS; k++){
+    var ae = Math.PI * k / CAP_STEPS, ceos = Math.cos(ae), se = Math.sin(ae);
+    poly.push([ce[0] + he * (-te[1]*ceos + te[0]*se),
+               ce[1] + he * ( te[0]*ceos + te[1]*se)]);
+  }
+  for(i = n - 1; i >= 0; i--) poly.push(right[i]);
+  /* semicírculo da ponta inicial: da direita, por trás, até a esquerda */
+  var cs = pts[0], ts = tans[0], hs = hws[0];
+  for(k = 1; k < CAP_STEPS; k++){
+    var as = Math.PI * k / CAP_STEPS, csos = Math.cos(as), ss = Math.sin(as);
+    poly.push([cs[0] + hs * ( ts[1]*csos - ts[0]*ss),
+               cs[1] + hs * (-ts[0]*csos - ts[1]*ss)]);
+  }
+  return poly;
+}
 function drawStroke(ctx, st){
   var pts = st.pts; if(!pts || pts.length < 1) return;
   var sty = strokeStyle(st);
@@ -288,42 +331,17 @@ function drawStroke(ctx, st){
   ctx.save();
   ctx.globalAlpha = sty.alpha;
   ctx.globalCompositeOperation = sty.comp;
-  ctx.strokeStyle = st.c; ctx.fillStyle = st.c;
-  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.fillStyle = st.c;
   if(pts.length === 1){
     ctx.beginPath(); ctx.arc(pts[0][0], pts[0][1], Math.max(ws[0]/2, .6), 0, Math.PI*2); ctx.fill();
-  } else if(pts.length === 2){
-    ctx.lineWidth = Math.max((ws[0] + ws[1]) / 2, .6);
-    ctx.beginPath();
-    ctx.moveTo(pts[0][0], pts[0][1]);
-    ctx.lineTo(pts[1][0], pts[1][1]);
-    ctx.stroke();
   } else {
-    /* Curvas quadráticas pelos pontos médios: a curva passa pelos pontos
-       médios entre pontos consecutivos e usa cada ponto real como ponto de
-       controle — o traço fica curvo e contínuo em vez de uma polilinha
-       angular feita de segmentos retos. */
-    var mx = (pts[0][0] + pts[1][0]) / 2, my = (pts[0][1] + pts[1][1]) / 2;
-    ctx.lineWidth = Math.max(ws[0], .6);
+    /* tinta como silhueta preenchida: um polígono só por traço */
+    var poly = strokeOutline(pts, ws);
     ctx.beginPath();
-    ctx.moveTo(pts[0][0], pts[0][1]);
-    ctx.lineTo(mx, my);
-    ctx.stroke();
-    for(var i = 1; i < pts.length - 1; i++){
-      var nx = (pts[i][0] + pts[i+1][0]) / 2, ny = (pts[i][1] + pts[i+1][1]) / 2;
-      ctx.lineWidth = Math.max(ws[i], .6);
-      ctx.beginPath();
-      ctx.moveTo(mx, my);
-      ctx.quadraticCurveTo(pts[i][0], pts[i][1], nx, ny);
-      ctx.stroke();
-      mx = nx; my = ny;
-    }
-    var last = pts[pts.length - 1];
-    ctx.lineWidth = Math.max(ws[pts.length - 1], .6);
-    ctx.beginPath();
-    ctx.moveTo(mx, my);
-    ctx.lineTo(last[0], last[1]);
-    ctx.stroke();
+    ctx.moveTo(poly[0][0], poly[0][1]);
+    for(var i = 1; i < poly.length; i++) ctx.lineTo(poly[i][0], poly[i][1]);
+    ctx.closePath();
+    ctx.fill();
   }
   ctx.restore();
 }
@@ -403,7 +421,9 @@ function dirFactor(dx, dy, nib){
   return Math.abs(Math.sin(ang - nib));   /* 0 = traço fino, 1 = traço grosso */
 }
 function pointWidth(toolName, size, pressure, dx, dy){
-  var base = 2.1 * size;
+  /* base recalibrada na v1.7.0: −30% em relação à v1.6.0 (2.1 → 1.47),
+     a tinta estava grossa demais e as letras embolavam */
+  var base = 1.47 * size;
   switch(toolName){
     case 'esfero':   return base;
     case 'tinteiro-fino': {
@@ -419,9 +439,11 @@ function pointWidth(toolName, size, pressure, dx, dy){
       return Math.max(base * 2.1 * (0.25 + 1.6*fl), .8);
     }
     case 'tinteiro-italico': {
-      /* stub: grosso na vertical, fio na horizontal — variação extrema */
+      /* stub: grosso na vertical, fio na horizontal — variação extrema.
+         Multiplicador 1.9 → 1.63 na v1.7.0: somado ao −30% da base, a
+         largura média cai ~40% no total (era a ponta que mais embolava) */
       var fi = dirFactor(dx, dy, NIB_ITALIC);
-      return Math.max(base * 1.9 * (0.06 + 1.75*fi), .55);
+      return Math.max(base * 1.63 * (0.06 + 1.75*fi), .55);
     }
     case 'tinteiro-flex': {
       /* pressão manda: pouca = fio fino, muita = traço largo */
@@ -440,7 +462,10 @@ function pointWidth(toolName, size, pressure, dx, dy){
 function smoothPoints(pts){
   if(pts.length < 3) return pts;
   var pass = pts.map(function(p){ return [p[0],p[1],p[2]]; });
-  for(var k = 0; k < 2; k++){
+  /* UMA passada só (v1.7.0): duas passadas arredondavam demais os cantos
+     das letras e embolavam o traço; uma passada tira o serrilhado do
+     ruído sem apagar os cantos vivos da escrita */
+  for(var k = 0; k < 1; k++){
     var out = [pass[0]];
     for(var i = 0; i < pass.length - 1; i++){
       var a = pass[i], b = pass[i+1];
@@ -457,9 +482,13 @@ function smoothPoints(pts){
 var drawing = false, cur = null, lastPt = null;
 var lastMid = null;   /* último ponto médio já desenhado do traço ao vivo */
 
-/* Desenho ao vivo: continua a curva quadrática a partir do último ponto
-   médio (mesma técnica do drawStroke), com a largura já passada pela média
-   móvel — assim o traço nasce suave, sem esperar soltar a caneta. */
+/* Desenho ao vivo das pontas TRANSLÚCIDAS (marcador e lápis): continua a
+   curva quadrática a partir do último ponto médio, com a largura já
+   passada pela média móvel. As pontas OPACAS não usam este caminho: a
+   silhueta preenchida do traço atual é redesenhada a cada movimento
+   (ver pointermove) — redesenhar por cima só é seguro sem transparência,
+   senão a tinta escureceria a cada passada. Ao soltar a caneta, o
+   endStroke redesenha tudo com a silhueta final de qualquer ponta. */
 function drawLiveSegment(){
   var pts = cur.pts, n = pts.length;
   if(n < 2) return;
@@ -610,6 +639,7 @@ inkCv.addEventListener('pointermove', function(e){
   if(!drawing) return;
   e.preventDefault();
   var evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+  var liveSilhouette = false;
   for(var j = 0; j < evs.length; j++){
     var ev = evs[j], xy = toPage(ev);
     if(tool === 'borracha'){
@@ -625,9 +655,16 @@ inkCv.addEventListener('pointermove', function(e){
     if(dx*dx + dy*dy < 1.44) continue;
     var w = pointWidth(tool, sizeMul, ev.pressure, dx, dy);
     cur.pts.push([xy[0], xy[1], w]);
-    drawLiveSegment();
+    if(strokeStyle(cur).alpha >= 1){
+      /* ponta opaca: redesenha a silhueta do traço atual ao fim do lote
+         de pontos (só o traço atual, sem limpar nem redesenhar a página) */
+      liveSilhouette = true;
+    } else {
+      drawLiveSegment();
+    }
     lastPt = { x:xy[0], y:xy[1] };
   }
+  if(liveSilhouette && cur) drawStroke(ictx, cur);
 });
 function endStroke(){
   if(!drawing) return;

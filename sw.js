@@ -1,5 +1,5 @@
 /* Caderno de Caligrafia — service worker (app shell offline) */
-var CACHE = 'caderno-caligrafia-v1.6.0';
+var CACHE = 'caderno-caligrafia-v1.7.0';
 var ASSETS = [
   './',
   './index.html',
